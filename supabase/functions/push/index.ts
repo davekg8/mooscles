@@ -20,7 +20,7 @@ const CORS = {
 }
 
 const CHALLENGE_START = '2026-10-19'
-const CHALLENGE_END = '2026-12-17'
+const CHALLENGE_END = '2026-12-20'
 const TIER = { pushups: 50, squats: 50, plank: 120 }
 
 const DAILY_MESSAGES = [
@@ -151,7 +151,7 @@ async function runDaily(force: boolean) {
         { p: 0, s: 0, g: 0 },
       )
 
-    // Lundi (ou 18 déc.) : bilan de la semaine finie + rappel de payer
+    // Lundi : bilan de la semaine finie + rappel de payer
     if (bilanWeek) {
       const voted = (settlements ?? []).some((s) => s.user_id === p.id && s.week_number === bilanWeek.n)
       const owed = (settlements ?? [])

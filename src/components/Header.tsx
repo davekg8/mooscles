@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-zinc-300 font-medium">
-              <span>19 Oct — 17 Déc</span>
+              <span>19 Oct — 20 Déc</span>
               <span className="text-zinc-500">•</span>
               <span className="text-emerald-400 flex items-center gap-1 font-semibold text-xs">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> En ligne

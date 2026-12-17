@@ -1,7 +1,7 @@
 import type { WeekDefinition } from '../types'
 
 export const CHALLENGE_START = '2026-10-19'
-export const CHALLENGE_END = '2026-12-17'
+export const CHALLENGE_END = '2026-12-20'
 
 export const WEEKLY_TARGETS = {
   pushups: 250,

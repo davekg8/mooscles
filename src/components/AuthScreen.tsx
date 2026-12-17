@@ -68,7 +68,7 @@ export const AuthScreen: React.FC = () => {
             height={511}
             className="w-64 h-auto mx-auto drop-shadow-[0_8px_24px_rgba(249,115,22,0.25)]"
           />
-          <p className="text-xs text-zinc-400 mt-3 font-mono">19 Oct — 17 Déc • 250 pompes • 250 squats • 10 min</p>
+          <p className="text-xs text-zinc-400 mt-3 font-mono">19 Oct — 20 Déc • 250 pompes • 250 squats • 10 min</p>
         </div>
 
         {mode !== 'reset' && (

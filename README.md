@@ -1,6 +1,6 @@
 # 🐮💪 Mooscles — Challenge Sportif PWA
 
-Application Progressive Web App pour groupe d'amis (6-7 personnes) engagés dans un challenge sportif du **19 Octobre au 17 Décembre 2026** (9 semaines).
+Application Progressive Web App pour groupe d'amis (6-7 personnes) engagés dans un challenge sportif du **19 Octobre au 20 Décembre 2026** (9 semaines).
 
 ---
 
@@ -11,7 +11,7 @@ Application Progressive Web App pour groupe d'amis (6-7 personnes) engagés dans
 - **250 Squats**
 - **10 min de Gainage** (600 secondes)
 - Répartition libre sur la semaine !
-- Semaine 9 (du 14 au 17 déc) maintenue en **mode FULL**.
+- Semaine 9 (du 14 au 20 déc) maintenue en **mode FULL**.
 
 ### 2. Règle du Palier et Facteur Limitant
 Le score est noté sur **5** et **l'exercice le plus faible fait foi** :
