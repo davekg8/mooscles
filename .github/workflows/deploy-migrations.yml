@@ -55,7 +55,7 @@ jobs:
 
       - name: Deploy push Edge Function
         if: steps.check.outputs.ready == 'true'
-        run: supabase functions deploy push --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
+        run: supabase functions deploy push --no-verify-jwt --yes --remote="$SUPABASE_PROJECT_ID"
 
       - name: Pending migrations
         if: steps.check.outputs.ready == 'true'
@@ -63,4 +63,4 @@ jobs:
 
       - name: Push migrations
         if: steps.check.outputs.ready == 'true'
-        run: supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --linked --yes --password "$SUPABASE_DB_PASSWORD"
