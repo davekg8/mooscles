@@ -1,19 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, ChevronDown, Loader2 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import type { DailyEntry, UserProfile, WeekDefinition, WeeklySettlement, CagnotteIdea } from './types'
-import { buildWeeks, todayInParis } from './utils/challengeConstants'
+import { buildWeeks, defaultWeek, todayInParis } from './utils/challengeConstants'
 import { calculateWeekScore } from './utils/calculator'
 import { buildRecap } from './utils/recap'
 import { StorageService } from './services/storageService'
 import { supabase, isSupabaseConfigured } from './services/supabaseClient'
 import { disablePush } from './services/pushService'
+import { LimitingFactorCard } from './components/LimitingFactorCard'
+import { DailyLogSection } from './components/DailyLogSection'
 import { WeeklyPollModal } from './components/WeeklyPollModal'
 import { ProfileModal } from './components/ProfileModal'
 import { AuthScreen } from './components/AuthScreen'
 import { ProfileForm } from './components/ProfileForm'
 import { WrappedStories } from './components/WrappedStories'
 import { GroupRecapView } from './components/GroupRecapView'
+import { sound } from './utils/audio'
 
 // Les anciens onglets (Entraînement, Classement, Cagnotte) sont masqués depuis la fin
 // du challenge : leurs composants restent dans src/components pour une prochaine édition.
@@ -52,6 +55,12 @@ const MainApp: React.FC<{
   })
   const [pollWeek, setPollWeek] = useState<WeekDefinition | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
+  const [catchUpMode, setCatchUpMode] = useState(false)
+  const [selectedWeek, setSelectedWeek] = useState<WeekDefinition>(() => defaultWeek(buildWeeks(todayInParis())))
+  const [selectedDate, setSelectedDate] = useState<string>(() => defaultWeek(buildWeeks(todayInParis())).startDate)
+
+  const entriesRef = useRef<DailyEntry[]>([])
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
 
   const markWrappedSeen = useCallback(() => {
     try {
@@ -80,6 +89,7 @@ const MainApp: React.FC<{
         StorageService.getCagnotteIdeas(),
       ])
       setUsers(u)
+      entriesRef.current = e
       setEntries(e)
       setSettlements(s)
       setIdeas(i)
@@ -141,6 +151,75 @@ const MainApp: React.FC<{
     lastPastWeek && !settlements.some((s) => s.userId === userId && s.weekNumber === lastPastWeek.weekNumber)
       ? lastPastWeek
       : undefined
+
+  const currentSelectedWeek = weeks.find((w) => w.weekNumber === selectedWeek.weekNumber) ?? selectedWeek
+
+  const handleSelectWeek = (w: WeekDefinition) => {
+    sound.vibrate(15)
+    setSelectedWeek(w)
+    if (selectedDate < w.startDate || selectedDate > w.endDate) {
+      setSelectedDate(w.startDate)
+    }
+  }
+
+  const openCatchUp = () => {
+    const unvoted = [...weeks]
+      .reverse()
+      .find((w) => !w.isFuture && !settlements.some((s) => s.userId === userId && s.weekNumber === w.weekNumber))
+    const target = unvoted ?? weeks[weeks.length - 1]
+    setSelectedWeek(target)
+    setSelectedDate(target.startDate)
+    setCatchUpMode(true)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const userWeekEntries = entries.filter(
+    (e) => e.userId === userId && e.date >= currentSelectedWeek.startDate && e.date <= currentSelectedWeek.endDate
+  )
+  const catchUpWeekScore = calculateWeekScore(
+    userWeekEntries.reduce((acc, curr) => acc + (curr.pushups || 0), 0),
+    userWeekEntries.reduce((acc, curr) => acc + (curr.squats || 0), 0),
+    userWeekEntries.reduce((acc, curr) => acc + (curr.plankSeconds || 0), 0)
+  )
+  const currentDayEntry = entries.find((e) => e.userId === userId && e.date === selectedDate)
+
+  const handleUpdateEntry = (delta: {
+    pushups?: number
+    squats?: number
+    plankSeconds?: number
+    exactPushups?: number
+    exactSquats?: number
+    exactPlankSeconds?: number
+  }) => {
+    const date = selectedDate
+    if (date > today) return
+    const list = entriesRef.current
+    const existing = list.find((e) => e.userId === userId && e.date === date)
+    const base = existing ?? { pushups: 0, squats: 0, plankSeconds: 0 }
+    const next: DailyEntry = {
+      id: existing?.id ?? `tmp-${date}`,
+      userId,
+      date,
+      pushups: delta.exactPushups ?? Math.max(0, base.pushups + (delta.pushups ?? 0)),
+      squats: delta.exactSquats ?? Math.max(0, base.squats + (delta.squats ?? 0)),
+      plankSeconds: delta.exactPlankSeconds ?? Math.max(0, base.plankSeconds + (delta.plankSeconds ?? 0)),
+      updatedAt: new Date().toISOString(),
+    }
+    const updated = existing ? list.map((e) => (e === existing ? next : e)) : [...list, next]
+    entriesRef.current = updated
+    setEntries(updated)
+
+    saveQueue.current = saveQueue.current.then(() =>
+      StorageService.saveDailyEntry(userId, date, undefined, {
+        exactPushups: next.pushups,
+        exactSquats: next.squats,
+        exactPlankSeconds: next.plankSeconds,
+      }).catch((err) => {
+        showError("Pas enregistré ! Vérifie ta connexion. (" + (err as Error).message + ')')
+        refreshAll()
+      })
+    )
+  }
 
   const pollScore = useMemo(() => {
     if (!pollWeek) return calculateWeekScore(0, 0, 0)
@@ -213,22 +292,83 @@ const MainApp: React.FC<{
           </div>
         )}
 
-        {pendingPollWeek && (
-          <button
-            onClick={() => setPollWeek(pendingPollWeek)}
-            className="w-full mb-3 p-3 rounded-xl bg-[#D4F932] text-black text-left text-xs font-bold flex items-center justify-between"
-          >
-            <span>📜 Semaine {pendingPollWeek.weekNumber} terminée : vote ton bilan !</span>
-            <span className="font-black">→</span>
-          </button>
-        )}
+        {catchUpMode ? (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                onClick={() => setCatchUpMode(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#161922] border border-[#2B3142] text-xs font-mono font-bold text-zinc-100 hover:border-zinc-500 active:scale-95 transition-all"
+              >
+                <ArrowLeft className="w-4 h-4" /> Retour au récap
+              </button>
+              <span className="text-[11px] font-mono uppercase font-bold text-zinc-400">Rattrapage</span>
+            </div>
 
-        <GroupRecapView
-          group={group}
-          ideas={ideas}
-          currentUserId={userId}
-          onReplayWrapped={() => setShowWrapped(true)}
-        />
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <select
+                  value={currentSelectedWeek.weekNumber}
+                  onChange={(e) => {
+                    const w = weeks.find((item) => item.weekNumber === Number(e.target.value))
+                    if (w) handleSelectWeek(w)
+                  }}
+                  className="w-full bg-[#161922] border border-[#2B3142] text-zinc-100 text-xs font-bold rounded-xl px-3 py-2.5 appearance-none focus:outline-none focus:border-zinc-400"
+                >
+                  {weeks.map((w) => {
+                    const voted = settlements.some((s) => s.userId === userId && s.weekNumber === w.weekNumber)
+                    return (
+                      <option key={w.weekNumber} value={w.weekNumber} className="bg-[#161922] text-zinc-100">
+                        S{w.weekNumber} • {w.startDate.slice(8)}/{w.startDate.slice(5, 7)} au {w.endDate.slice(8)}/{w.endDate.slice(5, 7)} {voted ? '✓' : '• bilan non voté'}
+                      </option>
+                    )
+                  })}
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+              </div>
+
+              <button
+                onClick={() => setPollWeek(currentSelectedWeek)}
+                className="px-3.5 py-2.5 rounded-xl bg-[#D4F932] hover:bg-[#c2e72a] text-[#090A0D] text-xs font-black tracking-tight whitespace-nowrap active:scale-95 transition-all"
+              >
+                Bilan S{currentSelectedWeek.weekNumber}
+              </button>
+            </div>
+
+            <LimitingFactorCard
+              score={catchUpWeekScore}
+              userName={me.name}
+              weekLabel={currentSelectedWeek.label}
+            />
+            <DailyLogSection
+              selectedWeek={currentSelectedWeek}
+              selectedDate={selectedDate}
+              today={today}
+              onSelectDate={setSelectedDate}
+              currentEntry={currentDayEntry}
+              onUpdateEntry={handleUpdateEntry}
+            />
+          </div>
+        ) : (
+          <>
+            {pendingPollWeek && (
+              <button
+                onClick={() => setPollWeek(pendingPollWeek)}
+                className="w-full mb-3 p-3 rounded-xl bg-[#D4F932] text-black text-left text-xs font-bold flex items-center justify-between"
+              >
+                <span>📜 Semaine {pendingPollWeek.weekNumber} terminée : vote ton bilan !</span>
+                <span className="font-black">→</span>
+              </button>
+            )}
+
+            <GroupRecapView
+              group={group}
+              ideas={ideas}
+              currentUserId={userId}
+              onReplayWrapped={() => setShowWrapped(true)}
+              onOpenCatchUp={openCatchUp}
+            />
+          </>
+        )}
       </main>
 
       {pollWeek && (

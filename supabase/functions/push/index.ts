@@ -226,6 +226,18 @@ Deno.serve(async (req) => {
       return json(await runDaily(Boolean(body.force)))
     }
 
+    if (action === 'broadcast') {
+      if (req.headers.get('x-cron-secret') !== cfg.cron_secret) return json({ error: 'forbidden' }, 403)
+      const title = String(body.title ?? 'Mooscles 🐮')
+      const message = String(body.body ?? '')
+      const url = String(body.url ?? '/')
+      if (!message) return json({ error: 'body requis' }, 400)
+      const { data: subs } = await admin.from('push_subscriptions').select('id,user_id,endpoint,p256dh,auth')
+      const list = (subs ?? []) as Sub[]
+      const sent = await sendTo(list, { title, body: message, url })
+      return json({ subscriptions: list.length, sent })
+    }
+
     const me = await authedUser(req)
     if (!me) return json({ error: 'Connexion requise' }, 401)
 

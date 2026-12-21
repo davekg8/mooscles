@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'supabase/migrations/**'
+      - 'supabase/functions/**'
       - '.github/workflows/deploy-migrations.yml'
   workflow_dispatch:
 
@@ -50,12 +51,16 @@ jobs:
 
       - name: Link project
         if: steps.check.outputs.ready == 'true'
-        run: supabase link --project-ref "$SUPABASE_PROJECT_ID" --password "$SUPABASE_DB_PASSWORD"
+        run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+
+      - name: Deploy push Edge Function
+        if: steps.check.outputs.ready == 'true'
+        run: supabase functions deploy push --no-verify-jwt --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Pending migrations
         if: steps.check.outputs.ready == 'true'
-        run: supabase migration list --password "$SUPABASE_DB_PASSWORD"
+        run: supabase migration list --remote --password "$SUPABASE_DB_PASSWORD"
 
       - name: Push migrations
         if: steps.check.outputs.ready == 'true'
-        run: supabase db push --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --linked --password "$SUPABASE_DB_PASSWORD"

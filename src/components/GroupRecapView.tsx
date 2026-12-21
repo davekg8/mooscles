@@ -1,5 +1,5 @@
 import React from 'react'
-import { PlayCircle } from 'lucide-react'
+import { CalendarPlus, PlayCircle } from 'lucide-react'
 import type { CagnotteIdea } from '../types'
 import type { GroupRecap, UserRecap } from '../utils/recap'
 import { formatDuration, formatEuros, formatLongDate, tonnesLifted, eiffelTowers } from '../utils/recap'
@@ -13,6 +13,7 @@ interface GroupRecapViewProps {
   ideas: CagnotteIdea[]
   currentUserId: string
   onReplayWrapped: () => void
+  onOpenCatchUp: () => void
 }
 
 const Card: React.FC<{ title: string; subtitle?: string; children: React.ReactNode }> = ({ title, subtitle, children }) => (
@@ -71,7 +72,13 @@ const Podium: React.FC<{
 
 const formatK = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 })}k` : `${n}`)
 
-export const GroupRecapView: React.FC<GroupRecapViewProps> = ({ group, ideas, currentUserId, onReplayWrapped }) => {
+export const GroupRecapView: React.FC<GroupRecapViewProps> = ({
+  group,
+  ideas,
+  currentUserId,
+  onReplayWrapped,
+  onOpenCatchUp,
+}) => {
   const users = group.users
   const nWeeks = group.weekly.length
   const maxWeekly = Math.max(1, ...group.weekly.map((w) => w.pushups + w.squats))
@@ -344,7 +351,17 @@ export const GroupRecapView: React.FC<GroupRecapViewProps> = ({ group, ideas, cu
         )}
       </Card>
 
-      <p className="text-center text-xs text-zinc-500 py-4">Merci à tous et à la prochaine 🐮💪</p>
+      <p className="text-center text-xs text-zinc-500 pt-4">Merci à tous et à la prochaine 🐮💪</p>
+
+      <div className="pt-2 pb-4">
+        <button
+          onClick={onOpenCatchUp}
+          className="w-full py-3.5 px-4 rounded-2xl bg-[#141720] hover:bg-[#1C202C] border border-[#2B3142] text-zinc-200 text-xs font-mono font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-all"
+        >
+          <CalendarPlus className="w-4 h-4 text-[#D4F932]" />
+          Compléter mes semaines passées
+        </button>
+      </div>
     </div>
   )
 }
