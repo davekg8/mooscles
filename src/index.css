@@ -46,3 +46,45 @@
 .animate-timer-glow {
   animation: timer-glow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
+
+/* Mooscles Wrapped */
+@keyframes wr-rise {
+  from { opacity: 0; transform: translateY(24px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes wr-pop {
+  0% { opacity: 0; transform: scale(0.6); }
+  70% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes wr-float {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-10px) rotate(2deg); }
+}
+
+.wr-rise {
+  opacity: 0;
+  animation: wr-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wr-pop {
+  opacity: 0;
+  animation: wr-pop 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.wr-float {
+  animation: wr-float 4s ease-in-out infinite;
+}
+
+.wr-grain {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 4px 4px;
+  mix-blend-mode: overlay;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wr-rise, .wr-pop { animation: none; opacity: 1; }
+  .wr-float { animation: none; }
+}

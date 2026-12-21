@@ -1,26 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Dumbbell, BarChart3, Wallet, Loader2 } from 'lucide-react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import type { DailyEntry, UserProfile, WeekDefinition, WeeklySettlement, CagnotteIdea } from './types'
-import { buildWeeks, defaultWeek, todayInParis } from './utils/challengeConstants'
+import { buildWeeks, todayInParis } from './utils/challengeConstants'
 import { calculateWeekScore } from './utils/calculator'
+import { buildRecap } from './utils/recap'
 import { StorageService } from './services/storageService'
 import { supabase, isSupabaseConfigured } from './services/supabaseClient'
-import { disablePush, hasActiveSubscription } from './services/pushService'
-import { Header } from './components/Header'
-import { LimitingFactorCard } from './components/LimitingFactorCard'
-import { DailyLogSection } from './components/DailyLogSection'
-import { LeaderboardView } from './components/LeaderboardView'
-import { CagnotteView } from './components/CagnotteView'
+import { disablePush } from './services/pushService'
 import { WeeklyPollModal } from './components/WeeklyPollModal'
-import { IosInstallModal } from './components/IosInstallModal'
-import { ReminderModal } from './components/ReminderModal'
 import { ProfileModal } from './components/ProfileModal'
 import { AuthScreen } from './components/AuthScreen'
 import { ProfileForm } from './components/ProfileForm'
-import { sound } from './utils/audio'
+import { WrappedStories } from './components/WrappedStories'
+import { GroupRecapView } from './components/GroupRecapView'
 
-type Tab = 'me' | 'leaderboard' | 'cagnotte'
+// Les anciens onglets (Entraînement, Classement, Cagnotte) sont masqués depuis la fin
+// du challenge : leurs composants restent dans src/components pour une prochaine édition.
 
 const FullScreenLoader: React.FC = () => (
   <div className="min-h-screen bg-[#090A0D] flex items-center justify-center">
@@ -29,7 +25,7 @@ const FullScreenLoader: React.FC = () => (
 )
 
 // ------------------------------------------------------------------------------
-// Application principale (utilisateur connecté et membre du groupe)
+// Application principale : Wrapped perso à l'ouverture, puis récap du groupe
 // ------------------------------------------------------------------------------
 const MainApp: React.FC<{
   session: Session
@@ -39,12 +35,6 @@ const MainApp: React.FC<{
   const userId = session.user.id
   const [today, setToday] = useState(todayInParis)
   const weeks = useMemo(() => buildWeeks(today), [today])
-  const [selectedWeek, setSelectedWeek] = useState<WeekDefinition>(() => defaultWeek(buildWeeks(todayInParis())))
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const t = todayInParis()
-    const w = defaultWeek(buildWeeks(t))
-    return t >= w.startDate && t <= w.endDate ? t : w.startDate
-  })
   const [users, setUsers] = useState<UserProfile[]>([])
   const [entries, setEntries] = useState<DailyEntry[]>([])
   const [settlements, setSettlements] = useState<WeeklySettlement[]>([])
@@ -52,17 +42,29 @@ const MainApp: React.FC<{
   const [loaded, setLoaded] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
-  const params = new URLSearchParams(window.location.search)
-  const [activeTab, setActiveTab] = useState<Tab>(() => (params.get('tab') as Tab) || 'me')
-
-  const [pollModalOpen, setPollModalOpen] = useState(false)
-  const [iosModalOpen, setIosModalOpen] = useState(false)
-  const [reminderModalOpen, setReminderModalOpen] = useState(false)
+  const wrappedStorageKey = `mooscles_wrapped_seen_2026_${userId}`
+  const [showWrapped, setShowWrapped] = useState(() => {
+    try {
+      return localStorage.getItem(wrappedStorageKey) !== '1'
+    } catch {
+      return true
+    }
+  })
+  const [pollWeek, setPollWeek] = useState<WeekDefinition | null>(null)
   const [profileModalOpen, setProfileModalOpen] = useState(false)
-  const [pushEnabled, setPushEnabled] = useState(false)
 
-  const entriesRef = useRef<DailyEntry[]>([])
-  const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
+  const markWrappedSeen = useCallback(() => {
+    try {
+      localStorage.setItem(wrappedStorageKey, '1')
+    } catch {
+      /* ignore */
+    }
+  }, [wrappedStorageKey])
+
+  const closeWrapped = useCallback(() => {
+    markWrappedSeen()
+    setShowWrapped(false)
+  }, [markWrappedSeen])
 
   const showError = useCallback((msg: string) => {
     setErrorMsg(msg)
@@ -78,7 +80,6 @@ const MainApp: React.FC<{
         StorageService.getCagnotteIdeas(),
       ])
       setUsers(u)
-      entriesRef.current = e
       setEntries(e)
       setSettlements(s)
       setIdeas(i)
@@ -91,7 +92,6 @@ const MainApp: React.FC<{
   // Chargement initial + temps réel + rafraîchissement au retour sur l'app
   useEffect(() => {
     refreshAll()
-    hasActiveSubscription().then(setPushEnabled).catch(() => {})
 
     let timer: ReturnType<typeof setTimeout> | undefined
     const debounced = () => {
@@ -121,123 +121,42 @@ const MainApp: React.FC<{
     }
   }, [refreshAll])
 
-  // Ouvre le sondage si on arrive depuis une notif (?poll=N)
+  // Nettoie les anciens paramètres d'URL (?tab=, ?poll=) venant des notifs
   useEffect(() => {
-    const pollWeek = Number(params.get('poll'))
-    if (pollWeek) {
-      const w = buildWeeks(todayInParis()).find((x) => x.weekNumber === pollWeek)
-      if (w) {
-        setSelectedWeek(w)
-        setSelectedDate(w.startDate)
-        setPollModalOpen(true)
-      }
-    }
+    const params = new URLSearchParams(window.location.search)
     if (params.has('poll') || params.has('tab') || params.has('code')) {
       window.history.replaceState(null, '', '/')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Garde les libellés de semaine à jour (ex. "En cours")
-  const currentSelectedWeek = weeks.find((w) => w.weekNumber === selectedWeek.weekNumber) ?? selectedWeek
-
-  const handleSelectWeek = (w: WeekDefinition) => {
-    sound.vibrate(15)
-    setSelectedWeek(w)
-    if (selectedDate < w.startDate || selectedDate > w.endDate) {
-      setSelectedDate(today >= w.startDate && today <= w.endDate ? today : w.startDate)
-    }
-  }
-
-  const userWeekEntries = entries.filter(
-    (e) => e.userId === userId && e.date >= currentSelectedWeek.startDate && e.date <= currentSelectedWeek.endDate
+  const group = useMemo(
+    () => buildRecap(users, entries, settlements, weeks, today),
+    [users, entries, settlements, weeks, today]
   )
-  const totalP = userWeekEntries.reduce((acc, curr) => acc + (curr.pushups || 0), 0)
-  const totalS = userWeekEntries.reduce((acc, curr) => acc + (curr.squats || 0), 0)
-  const totalG = userWeekEntries.reduce((acc, curr) => acc + (curr.plankSeconds || 0), 0)
-  const activeUserScore = calculateWeekScore(totalP, totalS, totalG)
+  const myRecap = group.users.find((r) => r.user.id === userId)
 
-  const currentDayEntry = entries.find((e) => e.userId === userId && e.date === selectedDate)
-
-  // Dernière semaine terminée sans vote → pastille rouge + bandeau
+  // Dernière semaine terminée sans vote → bandeau pour voter son bilan
   const lastPastWeek = [...weeks].reverse().find((w) => w.isPast)
   const pendingPollWeek =
     lastPastWeek && !settlements.some((s) => s.userId === userId && s.weekNumber === lastPastWeek.weekNumber)
       ? lastPastWeek
       : undefined
 
-  const handleUpdateEntry = (delta: {
-    pushups?: number
-    squats?: number
-    plankSeconds?: number
-    exactPushups?: number
-    exactSquats?: number
-    exactPlankSeconds?: number
-  }) => {
-    const date = selectedDate
-    if (date > today) return
-    const list = entriesRef.current
-    const existing = list.find((e) => e.userId === userId && e.date === date)
-    const base = existing ?? { pushups: 0, squats: 0, plankSeconds: 0 }
-    const next: DailyEntry = {
-      id: existing?.id ?? `tmp-${date}`,
-      userId,
-      date,
-      pushups: delta.exactPushups ?? Math.max(0, base.pushups + (delta.pushups ?? 0)),
-      squats: delta.exactSquats ?? Math.max(0, base.squats + (delta.squats ?? 0)),
-      plankSeconds: delta.exactPlankSeconds ?? Math.max(0, base.plankSeconds + (delta.plankSeconds ?? 0)),
-      updatedAt: new Date().toISOString(),
-    }
-    // Mise à jour optimiste, puis enregistrement dans l'ordre des clics
-    const updated = existing ? list.map((e) => (e === existing ? next : e)) : [...list, next]
-    entriesRef.current = updated
-    setEntries(updated)
-
-    saveQueue.current = saveQueue.current.then(() =>
-      StorageService.saveDailyEntry(userId, date, undefined, {
-        exactPushups: next.pushups,
-        exactSquats: next.squats,
-        exactPlankSeconds: next.plankSeconds,
-      }).catch((err) => {
-        showError("Pas enregistré ! Vérifie ta connexion. (" + (err as Error).message + ')')
-        refreshAll()
-      })
+  const pollScore = useMemo(() => {
+    if (!pollWeek) return calculateWeekScore(0, 0, 0)
+    const we = entries.filter((e) => e.userId === userId && e.date >= pollWeek.startDate && e.date <= pollWeek.endDate)
+    return calculateWeekScore(
+      we.reduce((a, e) => a + e.pushups, 0),
+      we.reduce((a, e) => a + e.squats, 0),
+      we.reduce((a, e) => a + e.plankSeconds, 0)
     )
-  }
+  }, [pollWeek, entries, userId])
 
   const handleConfirmWeeklyScore = async (score: number) => {
+    if (!pollWeek) return
     try {
-      await StorageService.recordWeeklyScore(currentSelectedWeek.weekNumber, score)
+      await StorageService.recordWeeklyScore(pollWeek.weekNumber, score)
       setSettlements(await StorageService.getWeeklySettlements())
-    } catch (err) {
-      showError((err as Error).message)
-    }
-  }
-
-  const handleTogglePaid = async (settlementId: string, isPaid: boolean) => {
-    try {
-      await StorageService.toggleSettlementPaid(settlementId, isPaid)
-      setSettlements(await StorageService.getWeeklySettlements())
-    } catch (err) {
-      showError((err as Error).message)
-    }
-  }
-
-  const handleAddIdea = async (title: string, description: string) => {
-    try {
-      await StorageService.addCagnotteIdea(title, description, userId)
-      setIdeas(await StorageService.getCagnotteIdeas())
-    } catch (err) {
-      showError((err as Error).message)
-    }
-  }
-
-  const handleToggleIdeaVote = async (ideaId: string) => {
-    const idea = ideas.find((i) => i.id === ideaId)
-    if (!idea) return
-    try {
-      await StorageService.toggleIdeaVote(ideaId, userId, idea.votes.includes(userId))
-      setIdeas(await StorageService.getCagnotteIdeas())
     } catch (err) {
       showError((err as Error).message)
     }
@@ -254,22 +173,38 @@ const MainApp: React.FC<{
 
   const me = users.find((u) => u.id === userId) ?? profile
 
+  useEffect(() => {
+    if (loaded && showWrapped && myRecap) {
+      markWrappedSeen()
+    }
+  }, [loaded, showWrapped, myRecap, markWrappedSeen])
+
   if (!loaded) return <FullScreenLoader />
 
   return (
-    <div className="min-h-screen bg-[#090A0D] text-zinc-100 flex flex-col font-sans pb-24">
-      <Header
-        activeUser={me}
-        onOpenProfile={() => setProfileModalOpen(true)}
-        notificationsOn={pushEnabled}
-        pollPending={Boolean(pendingPollWeek)}
-        weeks={weeks}
-        selectedWeek={currentSelectedWeek}
-        onSelectWeek={handleSelectWeek}
-        onOpenIosGuide={() => setIosModalOpen(true)}
-        onOpenReminderModal={() => setReminderModalOpen(true)}
-        onOpenPollModal={() => setPollModalOpen(true)}
-      />
+    <div className="min-h-screen bg-[#090A0D] text-zinc-100 flex flex-col font-sans pb-10">
+      {showWrapped && myRecap && (
+        <WrappedStories recap={myRecap} group={group} onClose={closeWrapped} />
+      )}
+
+      <header className="sticky top-0 z-40 bg-[#090A0D]/95 backdrop-blur-xl border-b border-[#232734] px-4 py-3 pt-safe">
+        <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <img src="/brand/emblem.webp" alt="Mooscles" width={40} height={40} className="w-10 h-10 object-contain" />
+            <div>
+              <span className="font-black text-sm tracking-widest uppercase text-white font-mono block">MOOSCLES</span>
+              <span className="text-xs text-zinc-300 font-medium">Récap • 19 Oct — 20 Déc 2026</span>
+            </div>
+          </div>
+          <button
+            onClick={() => setProfileModalOpen(true)}
+            className="flex items-center gap-1.5 bg-[#161922] border border-[#2B3142] hover:border-zinc-500 text-zinc-100 text-xs font-bold rounded-xl pl-2 pr-2.5 py-2 max-w-[140px]"
+          >
+            <span className="text-sm">{me.avatar || '🐮'}</span>
+            <span className="truncate">{me.name}</span>
+          </button>
+        </div>
+      </header>
 
       <main className="max-w-xl mx-auto w-full px-3.5 sm:px-4 pt-3.5 flex-1">
         {errorMsg && (
@@ -280,11 +215,7 @@ const MainApp: React.FC<{
 
         {pendingPollWeek && (
           <button
-            onClick={() => {
-              setSelectedWeek(pendingPollWeek)
-              setSelectedDate(pendingPollWeek.startDate)
-              setPollModalOpen(true)
-            }}
+            onClick={() => setPollWeek(pendingPollWeek)}
             className="w-full mb-3 p-3 rounded-xl bg-[#D4F932] text-black text-left text-xs font-bold flex items-center justify-between"
           >
             <span>📜 Semaine {pendingPollWeek.weekNumber} terminée : vote ton bilan !</span>
@@ -292,106 +223,28 @@ const MainApp: React.FC<{
           </button>
         )}
 
-        {!pushEnabled && !pendingPollWeek && (
-          <button
-            onClick={() => setReminderModalOpen(true)}
-            className="w-full mb-3 p-3 rounded-xl bg-[#141720] border border-[#2B3142] text-left text-xs font-semibold text-zinc-200 flex items-center justify-between"
-          >
-            <span>🔔 Active le rappel de 19h pour ne rien oublier</span>
-            <span className="font-black text-[#D4F932]">→</span>
-          </button>
-        )}
-
-        {activeTab === 'me' && (
-          <div className="space-y-3.5">
-            <LimitingFactorCard
-              score={activeUserScore}
-              userName={me.name}
-              weekLabel={currentSelectedWeek.label}
-            />
-            <DailyLogSection
-              selectedWeek={currentSelectedWeek}
-              selectedDate={selectedDate}
-              today={today}
-              onSelectDate={setSelectedDate}
-              currentEntry={currentDayEntry}
-              onUpdateEntry={handleUpdateEntry}
-            />
-          </div>
-        )}
-
-        {activeTab === 'leaderboard' && (
-          <LeaderboardView
-            users={users}
-            selectedWeek={currentSelectedWeek}
-            entries={entries}
-            settlements={settlements}
-          />
-        )}
-
-        {activeTab === 'cagnotte' && (
-          <CagnotteView
-            users={users}
-            weeks={weeks}
-            settlements={settlements}
-            ideas={ideas}
-            activeUserId={userId}
-            isAdmin={me.role === 'admin'}
-            onTogglePaid={handleTogglePaid}
-            onAddIdea={handleAddIdea}
-            onToggleIdeaVote={handleToggleIdeaVote}
-          />
-        )}
+        <GroupRecapView
+          group={group}
+          ideas={ideas}
+          currentUserId={userId}
+          onReplayWrapped={() => setShowWrapped(true)}
+        />
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 bg-[#090A0D]/95 backdrop-blur-xl border-t border-[#232734] px-4 py-2.5 pb-safe z-40">
-        <div className="max-w-xl mx-auto grid grid-cols-3">
-          {(
-            [
-              { id: 'me', label: 'Entraînement', Icon: Dumbbell },
-              { id: 'leaderboard', label: 'Classement', Icon: BarChart3 },
-              { id: 'cagnotte', label: 'Cagnotte', Icon: Wallet },
-            ] as const
-          ).map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              onClick={() => {
-                sound.vibrate(15)
-                setActiveTab(id)
-              }}
-              className={`flex flex-col items-center py-1 transition-colors ${
-                activeTab === id ? 'text-white font-extrabold' : 'text-zinc-400 hover:text-zinc-200 font-semibold'
-              }`}
-            >
-              <Icon className={`w-5 h-5 mb-1 ${activeTab === id ? 'text-[#D4F932]' : ''}`} />
-              <span className="text-xs font-mono tracking-tight uppercase">{label}</span>
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      <WeeklyPollModal
-        isOpen={pollModalOpen}
-        onClose={() => setPollModalOpen(false)}
-        selectedWeek={currentSelectedWeek}
-        userName={me.name}
-        userId={userId}
-        computedScore={activeUserScore}
-        currentSettlementScore={
-          settlements.find((s) => s.userId === userId && s.weekNumber === currentSelectedWeek.weekNumber)?.score
-        }
-        onConfirmScore={handleConfirmWeeklyScore}
-      />
-
-      <IosInstallModal isOpen={iosModalOpen} onClose={() => setIosModalOpen(false)} />
-
-      <ReminderModal
-        isOpen={reminderModalOpen}
-        onClose={() => setReminderModalOpen(false)}
-        userId={userId}
-        enabled={pushEnabled}
-        onEnabledChange={setPushEnabled}
-      />
+      {pollWeek && (
+        <WeeklyPollModal
+          isOpen
+          onClose={() => setPollWeek(null)}
+          selectedWeek={pollWeek}
+          userName={me.name}
+          userId={userId}
+          computedScore={pollScore}
+          currentSettlementScore={
+            settlements.find((s) => s.userId === userId && s.weekNumber === pollWeek.weekNumber)?.score
+          }
+          onConfirmScore={handleConfirmWeeklyScore}
+        />
+      )}
 
       <ProfileModal
         isOpen={profileModalOpen}
